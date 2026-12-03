@@ -51,3 +51,9 @@ CREATE SCHEMA IF NOT EXISTS EV_CARS.CURATED
 
 CREATE SCHEMA IF NOT EXISTS EV_CARS.ANALYTICS
   COMMENT = 'Gold layer: business-ready facts, dimensions, and aggregates';
+
+CREATE SCHEMA IF NOT EXISTS EV_CARS.ANALYTICS
+  COMMENT = 'Gold layer: business-ready facts, dimensions, and aggregates';
+
+CREATE SCHEMA IF NOT EXISTS EV_CARS.QUARANTINE
+  COMMENT = 'Invalid or incompatible source records retained for data-quality review';

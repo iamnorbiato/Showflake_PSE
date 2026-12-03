@@ -1,7 +1,6 @@
 # Bronze layer
 
 ## Assumptions
-
 - JSON source files are uploaded to `EV_CARS.RAW.STG_EV_CARS_RAW`.
 - The procedure processes only JSON documents with the EV Population structure:
   a root object containing `data` and `meta.view.columns` arrays.
@@ -31,3 +30,8 @@
 Run the setup files in numeric order. After each `CALL`, review the run and its
 events. Repeat the `CALL` and review steps to drain the Stage one file at a time.
 Run the final cleanup only after reviewing a `SUCCEEDED` / `MATCH` result.
+
+
+
+> **Bronze scope:** This ingestion flow accepts EV Population documents that conform to the expected structure, including `data` and `meta.view.columns`. Valid JSON files in other formats, or files without enough metadata to interpret their records, are outside this workload’s scope and are not loaded by this pipeline. The absence of this header alone does not mean the data is invalid or lacks value; it means this pipeline cannot confirm compatibility with its current contract. This incompatible file might block the processing files queue but it is intentionalentao .
+

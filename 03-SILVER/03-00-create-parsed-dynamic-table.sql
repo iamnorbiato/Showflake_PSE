@@ -1,0 +1,210 @@
+/* ============================================================================
+   File: 03-00-create-parsed-dynamic-table.sql
+
+   Purpose:
+   Parse each Bronze EV source record into typed Silver columns and classify it.
+
+   Scope:
+   Validate the ordered source header, preserve source lineage and original
+   record payload, normalize text, convert numeric and point fields, and attach
+   validation reason codes. Every Bronze data-array occurrence is represented.
+
+   Refresh:
+   Manual only. Automatic scheduling is disabled. The future automatic-mode
+   target lag is documented as a commented five-minute option. FULL refresh is
+   explicit because the table contains GEOGRAPHY.
+
+   Dataset: ElectricVehiclePopulationData.json
+   Created at: 2026-12-03
+   Created by: Marco Norbiato
+
+   Prerequisites:
+   - Bronze table EV_CARS.RAW.RAW_EV_POPULATION_DOCUMENT exists.
+   - WH_HIRE_ME_SNOW exists and is usable by the execution role.
+
+   Execution order: 03-00
+   ============================================================================ */
+
+CREATE OR ALTER DYNAMIC TABLE EV_CARS.CURATED.DT_EV_POPULATION_PARSED
+  SCHEDULER = DISABLE
+  WAREHOUSE = WH_HIRE_ME_SNOW
+  REFRESH_MODE = FULL
+  INITIALIZE = ON_SCHEDULE
+  -- Future automatic mode: set SCHEDULER = ENABLE and uncomment TARGET_LAG.
+  -- TARGET_LAG = '5 minutes'
+AS
+WITH SOURCE_DOCUMENTS AS (
+  SELECT
+    SOURCE_FILE,
+    SOURCE_CONTENT_KEY,
+    SOURCE_FILE_LAST_MODIFIED,
+    INGESTED_AT,
+    RAW_DOCUMENT,
+    IFF(
+      ARRAY_SIZE(RAW_DOCUMENT:meta:view:columns) = 28
+      AND RAW_DOCUMENT:meta:view:columns[0]:fieldName::VARCHAR = ':sid'
+      AND RAW_DOCUMENT:meta:view:columns[1]:fieldName::VARCHAR = ':id'
+      AND RAW_DOCUMENT:meta:view:columns[2]:fieldName::VARCHAR = ':position'
+      AND RAW_DOCUMENT:meta:view:columns[3]:fieldName::VARCHAR = ':created_at'
+      AND RAW_DOCUMENT:meta:view:columns[4]:fieldName::VARCHAR = ':created_meta'
+      AND RAW_DOCUMENT:meta:view:columns[5]:fieldName::VARCHAR = ':updated_at'
+      AND RAW_DOCUMENT:meta:view:columns[6]:fieldName::VARCHAR = ':updated_meta'
+      AND RAW_DOCUMENT:meta:view:columns[7]:fieldName::VARCHAR = ':meta'
+      AND RAW_DOCUMENT:meta:view:columns[8]:fieldName::VARCHAR = 'vin_1_10'
+      AND RAW_DOCUMENT:meta:view:columns[9]:fieldName::VARCHAR = 'county'
+      AND RAW_DOCUMENT:meta:view:columns[10]:fieldName::VARCHAR = 'city'
+      AND RAW_DOCUMENT:meta:view:columns[11]:fieldName::VARCHAR = 'state'
+      AND RAW_DOCUMENT:meta:view:columns[12]:fieldName::VARCHAR = 'zip_code'
+      AND RAW_DOCUMENT:meta:view:columns[13]:fieldName::VARCHAR = 'model_year'
+      AND RAW_DOCUMENT:meta:view:columns[14]:fieldName::VARCHAR = 'make'
+      AND RAW_DOCUMENT:meta:view:columns[15]:fieldName::VARCHAR = 'model'
+      AND RAW_DOCUMENT:meta:view:columns[16]:fieldName::VARCHAR = 'ev_type'
+      AND RAW_DOCUMENT:meta:view:columns[17]:fieldName::VARCHAR = 'cafv_type'
+      AND RAW_DOCUMENT:meta:view:columns[18]:fieldName::VARCHAR = 'electric_range'
+      AND RAW_DOCUMENT:meta:view:columns[19]:fieldName::VARCHAR = 'base_msrp'
+      AND RAW_DOCUMENT:meta:view:columns[20]:fieldName::VARCHAR = 'legislative_district'
+      AND RAW_DOCUMENT:meta:view:columns[21]:fieldName::VARCHAR = 'dol_vehicle_id'
+      AND RAW_DOCUMENT:meta:view:columns[22]:fieldName::VARCHAR = 'geocoded_column'
+      AND RAW_DOCUMENT:meta:view:columns[23]:fieldName::VARCHAR = 'electric_utility'
+      AND RAW_DOCUMENT:meta:view:columns[24]:fieldName::VARCHAR = '_2020_census_tract'
+      AND RAW_DOCUMENT:meta:view:columns[25]:fieldName::VARCHAR = ':@computed_region_x4ys_rtnd'
+      AND RAW_DOCUMENT:meta:view:columns[26]:fieldName::VARCHAR = ':@computed_region_fny7_vc3j'
+      AND RAW_DOCUMENT:meta:view:columns[27]:fieldName::VARCHAR = ':@computed_region_8ddd_yn5v',
+      TRUE,
+      FALSE
+    ) AS SOURCE_SCHEMA_COMPATIBLE
+  FROM EV_CARS.RAW.RAW_EV_POPULATION_DOCUMENT
+),
+SOURCE_ROWS AS (
+  SELECT
+    D.SOURCE_FILE,
+    D.SOURCE_CONTENT_KEY,
+    D.SOURCE_FILE_LAST_MODIFIED,
+    D.INGESTED_AT,
+    F.INDEX::NUMBER(38, 0) AS SOURCE_ROW_INDEX,
+    F.VALUE AS SOURCE_RECORD,
+    D.SOURCE_SCHEMA_COMPATIBLE,
+
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE, GET(F.VALUE, 0)::VARCHAR, NULL) AS SOURCE_SID,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE, GET(F.VALUE, 1)::VARCHAR, NULL) AS SOURCE_RECORD_ID,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        TRY_TO_NUMBER(GET(F.VALUE, 5)::VARCHAR), NULL) AS SOURCE_UPDATED_AT_EPOCH,
+
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 8)::VARCHAR), ''), NULL) AS VIN_1_10,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 9)::VARCHAR), ''), NULL) AS COUNTY,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 10)::VARCHAR), ''), NULL) AS CITY,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        UPPER(NULLIF(TRIM(GET(F.VALUE, 11)::VARCHAR), '')), NULL) AS STATE,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 12)::VARCHAR), ''), NULL) AS ZIP_CODE,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 13)::VARCHAR), ''), NULL) AS MODEL_YEAR_RAW,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 14)::VARCHAR), ''), NULL) AS MAKE,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 15)::VARCHAR), ''), NULL) AS MODEL,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 16)::VARCHAR), ''), NULL) AS EV_TYPE,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 17)::VARCHAR), ''), NULL) AS CAFV_TYPE,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 18)::VARCHAR), ''), NULL) AS ELECTRIC_RANGE_RAW,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 19)::VARCHAR), ''), NULL) AS BASE_MSRP_RAW,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 20)::VARCHAR), ''), NULL) AS LEGISLATIVE_DISTRICT_RAW,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 21)::VARCHAR), ''), NULL) AS DOL_VEHICLE_ID,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 22)::VARCHAR), ''), NULL) AS GEOCODED_WKT,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 23)::VARCHAR), ''), NULL) AS ELECTRIC_UTILITY,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 24)::VARCHAR), ''), NULL) AS CENSUS_TRACT,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 25)::VARCHAR), ''), NULL) AS COMPUTED_COUNTY_REGION_ID,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 26)::VARCHAR), ''), NULL) AS COMPUTED_CONGRESSIONAL_REGION_ID,
+    IFF(D.SOURCE_SCHEMA_COMPATIBLE,
+        NULLIF(TRIM(GET(F.VALUE, 27)::VARCHAR), ''), NULL) AS COMPUTED_LEGISLATIVE_REGION_ID
+  FROM SOURCE_DOCUMENTS D,
+       LATERAL FLATTEN(INPUT => D.RAW_DOCUMENT:data) F
+),
+TYPED_VALUES AS (
+  SELECT
+    *,
+    TRY_TO_DECIMAL(MODEL_YEAR_RAW, 38, 9) AS MODEL_YEAR_VALUE,
+    TRY_TO_DECIMAL(ELECTRIC_RANGE_RAW, 38, 9) AS ELECTRIC_RANGE_VALUE,
+    TRY_TO_DECIMAL(BASE_MSRP_RAW, 38, 9) AS BASE_MSRP_VALUE,
+    TRY_TO_DECIMAL(LEGISLATIVE_DISTRICT_RAW, 38, 9) AS LEGISLATIVE_DISTRICT_VALUE,
+    TRY_TO_GEOGRAPHY(GEOCODED_WKT) AS GEOCODED_LOCATION
+  FROM SOURCE_ROWS
+),
+CLASSIFIED AS (
+  SELECT
+    *,
+    RTRIM(CONCAT(
+      IFF(NOT SOURCE_SCHEMA_COMPATIBLE, 'SOURCE_SCHEMA_MISMATCH|', ''),
+      IFF(DOL_VEHICLE_ID IS NULL, 'MISSING_DOL_VEHICLE_ID|', ''),
+      IFF(MODEL_YEAR_RAW IS NOT NULL
+          AND (MODEL_YEAR_VALUE IS NULL
+               OR MODEL_YEAR_VALUE <> TRUNC(MODEL_YEAR_VALUE)
+               OR MODEL_YEAR_VALUE < 0), 'INVALID_MODEL_YEAR|', ''),
+      IFF(ELECTRIC_RANGE_RAW IS NOT NULL
+          AND (ELECTRIC_RANGE_VALUE IS NULL
+               OR ELECTRIC_RANGE_VALUE <> TRUNC(ELECTRIC_RANGE_VALUE)
+               OR ELECTRIC_RANGE_VALUE < 0), 'INVALID_ELECTRIC_RANGE|', ''),
+      IFF(BASE_MSRP_RAW IS NOT NULL
+          AND (BASE_MSRP_VALUE IS NULL
+               OR BASE_MSRP_VALUE <> TRUNC(BASE_MSRP_VALUE)
+               OR BASE_MSRP_VALUE < 0), 'INVALID_BASE_MSRP|', ''),
+      IFF(LEGISLATIVE_DISTRICT_RAW IS NOT NULL
+          AND (LEGISLATIVE_DISTRICT_VALUE IS NULL
+               OR LEGISLATIVE_DISTRICT_VALUE <> TRUNC(LEGISLATIVE_DISTRICT_VALUE)
+               OR LEGISLATIVE_DISTRICT_VALUE < 0), 'INVALID_LEGISLATIVE_DISTRICT|', ''),
+      IFF(GEOCODED_WKT IS NOT NULL
+          AND GEOCODED_LOCATION IS NULL, 'INVALID_GEOCODED_LOCATION|', '')
+    ), '|') AS INVALID_REASON_CODES
+  FROM TYPED_VALUES
+)
+SELECT
+  SOURCE_FILE,
+  SOURCE_CONTENT_KEY,
+  SOURCE_FILE_LAST_MODIFIED,
+  INGESTED_AT,
+  SOURCE_ROW_INDEX,
+  SOURCE_SID,
+  SOURCE_RECORD_ID,
+  SOURCE_UPDATED_AT_EPOCH,
+  SOURCE_RECORD,
+  SOURCE_SCHEMA_COMPATIBLE,
+  DOL_VEHICLE_ID,
+  VIN_1_10,
+  COUNTY,
+  CITY,
+  STATE,
+  ZIP_CODE,
+  IFF(MODEL_YEAR_VALUE = TRUNC(MODEL_YEAR_VALUE),
+      MODEL_YEAR_VALUE::NUMBER(38, 0), NULL) AS MODEL_YEAR,
+  MAKE,
+  MODEL,
+  EV_TYPE,
+  CAFV_TYPE,
+  IFF(ELECTRIC_RANGE_VALUE = TRUNC(ELECTRIC_RANGE_VALUE),
+      ELECTRIC_RANGE_VALUE::NUMBER(38, 0), NULL) AS ELECTRIC_RANGE,
+  IFF(BASE_MSRP_VALUE = TRUNC(BASE_MSRP_VALUE),
+      BASE_MSRP_VALUE::NUMBER(38, 0), NULL) AS BASE_MSRP,
+  IFF(LEGISLATIVE_DISTRICT_VALUE = TRUNC(LEGISLATIVE_DISTRICT_VALUE),
+      LEGISLATIVE_DISTRICT_VALUE::NUMBER(38, 0), NULL) AS LEGISLATIVE_DISTRICT,
+  GEOCODED_LOCATION,
+  ELECTRIC_UTILITY,
+  CENSUS_TRACT,
+  COMPUTED_COUNTY_REGION_ID,
+  COMPUTED_CONGRESSIONAL_REGION_ID,
+  COMPUTED_LEGISLATIVE_REGION_ID,
+  INVALID_REASON_CODES,
+  INVALID_REASON_CODES = '' AS IS_VALID
+FROM CLASSIFIED;

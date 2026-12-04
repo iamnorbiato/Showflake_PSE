@@ -57,3 +57,6 @@ CREATE SCHEMA IF NOT EXISTS EV_CARS.ANALYTICS
 
 CREATE SCHEMA IF NOT EXISTS EV_CARS.QUARANTINE
   COMMENT = 'Invalid or incompatible source records retained for data-quality review';
+
+CREATE SCHEMA IF NOT EXISTS EV_CARS.GOLD
+  COMMENT = 'Business-ready EV Population facts, dimensions, and aggregates';

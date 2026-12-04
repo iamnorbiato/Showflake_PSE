@@ -60,3 +60,21 @@ remain disabled; the executor performs the refresh directly.
   cadence and an explicit decision to enable automation.
 - The executor covers Bronze, Silver, and Data Quality only; Gold is a later
   extension.
+
+## Representative Build Prompt
+
+The following prompt reconstructs the scope and constraints used to guide the Orchestration V-1 implementation. It is a representative prompt for demonstrating the design; it is not a claim that this text was submitted verbatim to Cortex Code.
+
+```text
+Build a SQL-first orchestration layer for the EV_CARS Snowflake pipeline. Reuse the existing Bronze load procedure, Silver Dynamic Tables, and Data Quality procedure. Do not recreate or reload those layers.
+
+Create top-level run and ordered event logs. The orchestration procedure should generate a PIPELINE_RUN_ID, call the Bronze procedure once, capture and log Bronze's independent RUN_ID, and pass the parent PIPELINE_RUN_ID to Data Quality so the execution can be traced end to end without changing Bronze's run-ID contract.
+
+Continue only when Bronze returns SUCCEEDED with reconciliation MATCH. If Bronze returns NO_NEW_FILE, record the outcome and mark Silver refresh and Data Quality as skipped; do not spend compute refreshing unchanged data. If Bronze fails or reconciliation does not match, stop downstream steps and record the failure.
+
+After a successful Bronze MATCH, manually refresh the parsed, current, and quarantine Silver Dynamic Tables together, then run Data Quality with the parent pipeline ID. Treat WARN as SUCCEEDED_WITH_WARNINGS and FAIL as a failed pipeline outcome. Record each step's start and completion, final status, child Bronze ID, returned summaries, and errors.
+
+Create one Snowflake Task to call the orchestration procedure. Give it a placeholder daily schedule but leave it suspended; provide a separate SQL file to trigger a single manual run and wait for completion. Do not enable the automatic schedule until a business cadence is agreed. Keep task creation, manual execution, and run/event review in separate SQL files.
+
+For this version, stop after Data Quality. Document how Gold refresh and Gold quality checks will be added when the Gold layer exists. Do not add one Task per processing step or duplicate transformation logic in the executor.
+```

@@ -64,3 +64,19 @@ Streamlit files remain under `10-STREAMLIT`; this layer supplies the SQL result 
 - The `ELECTRIC_RANGE > 0` example is surfaced as a warning until its applicability is confirmed by `EV_TYPE` and the profile; no records are modified by this check.
 - External notifications and scheduled execution are not implemented here. The future orchestration layer will call the procedure and record pipeline-level events; Streamlit will display the recorded status.
 - Bronze-to-Gold and Silver-to-Gold reconciliations are added after Gold is built.
+
+## Representative Build Prompt
+
+The following prompt reconstructs the scope and constraints used to guide the Data Quality V-0 implementation. It is a representative prompt for demonstrating the design; it is not a claim that this text was submitted verbatim to Cortex Code.
+
+```text
+Build the Data Quality V-0 layer for the EV_CARS Snowflake exercise using SQL. Use the existing Bronze and Silver objects as inputs. Do not repeat Silver parsing, normalization, deduplication, or quarantine logic, and do not modify source data.
+
+Create an append-only result table with one row per check and pipeline run, including check identity, category, data layer, severity, status, observed and expected values, issue count, timestamp, and details. Create a SQL procedure that accepts an optional PIPELINE_RUN_ID: use the supplied ID when called by the future pipeline executor, and generate an ID for a standalone manual run.
+
+Implement checks for source schema, required-key and optional-field completeness, current-key uniqueness, valid duplicate handling, the example ELECTRIC_RANGE > 0 business rule, freshness, source lineage, and Bronze-to-Silver reconciliation. Use explicit statuses such as PASS, WARN, FAIL, NOT_APPLICABLE, and NOT_CONFIGURED. Do not invent a freshness SLA. Keep optional-field nulls informational, profile zero electric range by EV_TYPE as a warning, and do not reject records through this measurement check. Keep referential integrity NOT_APPLICABLE until Gold fact and dimension relationships exist.
+
+Make the Silver classification reconciliation independently count expected winners, valid duplicate losers, and invalid rows; compare those counts with the materialized current and quarantine outputs so stale or missing outputs cannot be mistaken for handled duplicates. Return a compact PASS/WARN/FAIL summary for the future executor.
+
+Create a latest-run view for SQL and Streamlit while preserving historical results in the table. Keep object creation, procedure creation, manual invocation, and review queries in separate ordered SQL files. Document the result contract, current boundaries, execution order, and future Gold checks in the README. Do not add external alerting or scheduled execution in V-0.
+```

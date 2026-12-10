@@ -12,7 +12,7 @@
    Created by: Marco Norbiato
 
    Prerequisites:
-   - 05-00 through 05-02 have completed.
+   - All objects must be created.
    - The executing role has task and warehouse privileges.
 
    Execution order: 05-03 (manual run after the source file is staged)

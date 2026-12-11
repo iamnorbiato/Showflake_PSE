@@ -27,6 +27,8 @@ The source metadata fields have Socrata `dataTypeName = meta_data`. They are ret
 
 `SOURCE_ROW_INDEX` is generated from the array occurrence index during flattening. It is not the same field as Socrata `:position`.
 
+The JSON declares all eight system fields as `meta_data` and does not provide field-level descriptions for them. Their descriptions above are operational interpretations based on the field names and observed payload; the original values remain available in `SOURCE_RECORD`.
+
 ### 1.2 Vehicle data fields — positions 9–28
 
 | Position | Source field | Socrata source type | Meaning | Silver field / Snowflake type | Null policy and transformation |
@@ -110,10 +112,16 @@ This is deterministic **arrival precedence**, not a claim that the selected row 
 
 ### 4.1 Dimensions
 
-| Object | Grain / key | Attributes |
-|---|---|---|
-| `EV_CARS.GOLD.DT_DIM_GEOGRAPHY` | One distinct geography descriptor combination; `GEO_KEY` is a deterministic SHA-256 hash. | `STATE`, `COUNTY`, `CITY`, `ZIP_CODE`, `LEGISLATIVE_DISTRICT`, `ELECTRIC_UTILITY`, `CENSUS_TRACT`, and the three computed-region identifiers. |
-| `EV_CARS.GOLD.DT_DIM_VEHICLE_PROFILE` | One distinct observed vehicle profile combination; `VEHICLE_PROFILE_KEY` is a deterministic SHA-256 hash. | `MAKE`, `MODEL`, `MODEL_YEAR`, `EV_TYPE`, `CAFV_TYPE`, `ELECTRIC_RANGE`, `BASE_MSRP`. |
+| Object | Column | Snowflake type | Meaning |
+|---|---|---|---|
+| `EV_CARS.GOLD.DT_DIM_GEOGRAPHY` | `GEO_KEY` | `VARCHAR` | Deterministic SHA-256 hash of the geography descriptor combination. |
+|  | `STATE`, `COUNTY`, `CITY`, `ZIP_CODE` | `VARCHAR` | Observed state, county, city, and postal-code attributes. |
+|  | `LEGISLATIVE_DISTRICT` | `NUMBER(38,0)` | Observed legislative district. |
+|  | `ELECTRIC_UTILITY`, `CENSUS_TRACT` | `VARCHAR` | Observed utility territory and census tract. |
+|  | `COMPUTED_COUNTY_REGION_ID`, `COMPUTED_CONGRESSIONAL_REGION_ID`, `COMPUTED_LEGISLATIVE_REGION_ID` | `VARCHAR` | Socrata computed geography identifiers, retained as text in Silver. |
+| `EV_CARS.GOLD.DT_DIM_VEHICLE_PROFILE` | `VEHICLE_PROFILE_KEY` | `VARCHAR` | Deterministic SHA-256 hash of the vehicle-profile combination. |
+|  | `MAKE`, `MODEL`, `EV_TYPE`, `CAFV_TYPE` | `VARCHAR` | Observed manufacturer, model, vehicle type, and CAFV classification. |
+|  | `MODEL_YEAR`, `ELECTRIC_RANGE`, `BASE_MSRP` | `NUMBER(38,0)` | Observed year, electric range, and reported base MSRP. |
 
 ### 4.2 Fact
 
@@ -150,12 +158,17 @@ Object: `EV_CARS.GOLD.DT_FACT_EV_POPULATION`. Grain: one row per current valid `
 
 Object: `EV_CARS.GOLD.ICEBERG_EV_POPULATION`, a Snowflake-managed Iceberg table. It stores observed versions keyed by `DOL_VEHICLE_ID`; `STATE_HASH` fingerprints the selected state attributes. `VALID_FROM` is inclusive and `VALID_TO` is exclusive. Both are based on `INGESTED_AT` as observation time, not a business-effective timestamp. `IS_CURRENT` identifies the open version.
 
-| Column group | Columns | Meaning |
+| Column | Snowflake type | Meaning |
 |---|---|---|
-| Vehicle identity and dimensions | `DOL_VEHICLE_ID`, `GEO_KEY`, `VEHICLE_PROFILE_KEY` | Vehicle key and Gold descriptor keys. |
-| Version state | `STATE_HASH`, `VALID_FROM`, `VALID_TO`, `IS_CURRENT` | State fingerprint and observation-validity interval. |
-| Selected observed attributes | `STATE`, `COUNTY`, `CITY`, `ZIP_CODE`, `MODEL_YEAR`, `MAKE`, `MODEL`, `EV_TYPE`, `CAFV_TYPE`, `ELECTRIC_RANGE`, `BASE_MSRP`, `VEHICLE_COUNT` | Business attributes stored for each observed version. |
-| Source lineage | `SOURCE_FILE`, `SOURCE_CONTENT_KEY`, `SOURCE_FILE_LAST_MODIFIED`, `INGESTED_AT`, `SOURCE_ROW_INDEX`, `SOURCE_SID`, `SOURCE_RECORD_ID`, `SOURCE_UPDATED_AT_EPOCH` | Provenance for the occurrence that produced the version. |
+| `DOL_VEHICLE_ID` | `VARCHAR` | Vehicle key. |
+| `GEO_KEY`, `VEHICLE_PROFILE_KEY`, `STATE_HASH` | `VARCHAR` | Gold descriptor keys and fingerprint of the selected state attributes. |
+| `STATE`, `COUNTY`, `CITY`, `ZIP_CODE`, `MAKE`, `MODEL`, `EV_TYPE`, `CAFV_TYPE` | `VARCHAR` | Selected geographic and vehicle attributes for this version. |
+| `MODEL_YEAR`, `ELECTRIC_RANGE`, `BASE_MSRP` | `NUMBER(38,0)` | Selected numeric vehicle attributes. |
+| `VEHICLE_COUNT` | `NUMBER(1,0)` | Constant 1 at the vehicle-version grain. |
+| `SOURCE_FILE`, `SOURCE_CONTENT_KEY`, `SOURCE_SID`, `SOURCE_RECORD_ID` | `VARCHAR` | File and source-record provenance. |
+| `SOURCE_FILE_LAST_MODIFIED`, `INGESTED_AT`, `VALID_FROM`, `VALID_TO` | `TIMESTAMP_LTZ(6)` | File timestamp, ingestion/observation time, and version interval bounds. `VALID_TO` is nullable for the current version. |
+| `SOURCE_ROW_INDEX`, `SOURCE_UPDATED_AT_EPOCH` | `NUMBER(38,0)` | Source-array occurrence index and source update epoch metadata. |
+| `IS_CURRENT` | `BOOLEAN` | True for the open/current observed version. |
 
 This history records states observed by the pipeline. It does not establish when a change became effective in the real world.
 
@@ -163,13 +176,28 @@ This history records states observed by the pipeline. It does not establish when
 
 These objects store run/check metadata, not vehicle facts.
 
-| Object | Grain | Main fields |
-|---|---|---|
-| `EV_CARS.RAW.BRONZE_PIPELINE_RUN_LOG` | One row per Bronze procedure run. | `RUN_ID`, `PIPELINE_NAME`, `PROCEDURE_NAME`, source file/content metadata, `RUN_STATUS`, start/end times, expected and actual records/columns, inserted document counts, reconciliation status, error. |
-| `EV_CARS.RAW.BRONZE_PIPELINE_EVENT_LOG` | Ordered events within one Bronze run. | `RUN_ID`, `EVENT_NUMBER`, `EVENT_NAME`, `EVENT_STATUS`, `EVENT_AT`, `DETAILS`. |
-| `EV_CARS.ANALYTICS.ORCHESTRATION_RUN_LOG` | One row per top-level pipeline run. | `PIPELINE_RUN_ID`, `PIPELINE_NAME`, overall status and timestamps, child `BRONZE_RUN_ID`, layer statuses, result details, error. |
-| `EV_CARS.ANALYTICS.ORCHESTRATION_EVENT_LOG` | Ordered events within one top-level run. | `PIPELINE_RUN_ID`, `EVENT_NUMBER`, `STEP_NAME`, `EVENT_STATUS`, `EVENT_AT`, `DETAILS`. |
-| `EV_CARS.ANALYTICS.DATA_QUALITY_CHECK_RESULTS` | One row per check per pipeline run. | Run/check identity, category, layer, severity, status, observed/expected values, issue count, check timestamp, details. |
+| Object | Column | Snowflake type | Meaning |
+|---|---|---|---|
+| `EV_CARS.RAW.BRONZE_PIPELINE_RUN_LOG` | `RUN_ID`, `PIPELINE_NAME`, `PROCEDURE_NAME`, `RUN_STATUS`, `ERROR_MESSAGE`, `RECONCILIATION_STATUS`, `SOURCE_FILE`, `SOURCE_CONTENT_KEY` | `VARCHAR` | Run identifiers, procedure/source identity, outcome, reconciliation, and error details. |
+|  | `SOURCE_FILE_LAST_MODIFIED` | `TIMESTAMP_NTZ` | Stage-reported source file modification time. |
+|  | `STARTED_AT`, `FINISHED_AT` | `TIMESTAMP_LTZ` | Bronze run start and finish times. |
+|  | `EXPECTED_RECORD_COUNT`, `ACTUAL_RECORD_COUNT`, `EXPECTED_COLUMN_COUNT`, `ACTUAL_COLUMN_COUNT`, `BRONZE_DOCUMENT_COUNT`, `BRONZE_ROWS_INSERTED` | `NUMBER(38,0)` | Expected and observed file/ingestion counts. |
+| `EV_CARS.RAW.BRONZE_PIPELINE_EVENT_LOG` | `RUN_ID`, `EVENT_NAME`, `EVENT_STATUS` | `VARCHAR` | Run link and event identity/outcome. |
+|  | `EVENT_NUMBER` | `NUMBER(38,0)` | Event order within the Bronze run. |
+|  | `EVENT_AT` | `TIMESTAMP_LTZ` | Event timestamp. |
+|  | `DETAILS` | `VARIANT` | Event-specific structured details. |
+| `EV_CARS.ANALYTICS.ORCHESTRATION_RUN_LOG` | `PIPELINE_RUN_ID`, `PIPELINE_NAME`, `RUN_STATUS`, `BRONZE_RUN_ID`, `BRONZE_STATUS`, `SILVER_STATUS`, `GOLD_STATUS`, `DATA_QUALITY_STATUS`, `ERROR_MESSAGE` | `VARCHAR` | Top-level run identity, child Bronze run, per-layer statuses, and error. `GOLD_STATUS` is added by the later Gold migration script. |
+|  | `STARTED_AT`, `FINISHED_AT` | `TIMESTAMP_LTZ` | Pipeline run start and finish times. |
+|  | `RESULT_DETAILS` | `VARIANT` | Structured run result. |
+| `EV_CARS.ANALYTICS.ORCHESTRATION_EVENT_LOG` | `PIPELINE_RUN_ID`, `STEP_NAME`, `EVENT_STATUS` | `VARCHAR` | Parent run, step identity, and step outcome. |
+|  | `EVENT_NUMBER` | `NUMBER(38,0)` | Event order within the pipeline run. |
+|  | `EVENT_AT` | `TIMESTAMP_LTZ` | Event timestamp. |
+|  | `DETAILS` | `VARIANT` | Event-specific structured details. |
+| `EV_CARS.ANALYTICS.DATA_QUALITY_CHECK_RESULTS` | `PIPELINE_RUN_ID`, `CHECK_ID`, `CHECK_NAME`, `CATEGORY`, `DATA_LAYER`, `SEVERITY`, `STATUS` | `VARCHAR` | Run/check identity, classification, and result. |
+|  | `OBSERVED_VALUE`, `EXPECTED_VALUE` | `NUMBER(38,6)` | Numeric observed and expected values when applicable. |
+|  | `ISSUE_COUNT` | `NUMBER(38,0)` | Number of rows/issues represented by the check. |
+|  | `CHECKED_AT` | `TIMESTAMP_LTZ` | Time the check result was recorded. |
+|  | `DETAILS` | `VARIANT` | Structured check-specific metadata. |
 
 ### Quality rules represented in the pipeline
 
@@ -177,7 +205,7 @@ These objects store run/check metadata, not vehicle facts.
 - **Validity and quarantine:** incompatible source schema, missing vehicle key, invalid populated integer fields, and unparsable populated geospatial points receive reason codes and are quarantined.
 - **Uniqueness and deduplication:** one current row per valid `DOL_VEHICLE_ID`; valid duplicate occurrences are visible through the duplicate-selection view.
 - **Lineage and freshness:** required source file/content key, ingestion time, and source row index are checked. Bronze freshness remains `NOT_CONFIGURED` until a freshness SLA is agreed.
-- **Cross-layer reconciliation:** Bronze declared rows versus parsed Silver occurrences; parsed rows accounted for as current winners, valid duplicate losers, or quarantine; and Silver current rows versus Gold fact rows.
+- **Cross-layer reconciliation:** `BRONZE_TO_SILVER_ROW_COUNT`, `SILVER_CLASSIFICATION_RECONCILIATION`, and `SILVER_TO_GOLD_ROW_COUNT` compare declared/parsed occurrences, Silver winner/duplicate/quarantine accounting, and Silver current rows versus Gold fact rows.
 - **Business review:** `ELECTRIC_RANGE_POSITIVE` is currently a warning-level review check. It is measured but does not reject records because applicability must be interpreted by EV type.
 
 ## 7. Maintenance
